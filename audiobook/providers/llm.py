@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+from http.client import HTTPException
 import json
 import os
 import re
-import urllib.error
 import urllib.request
 from typing import Any
 
@@ -51,22 +51,23 @@ class OpenAICompatibleLLM(LLMProvider):
                 {"role": "user", "content": user_prompt},
             ],
         }
-        request = urllib.request.Request(
-            f"{self.base_url}/chat/completions",
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.api_key}",
-            },
-            method="POST",
-        )
         try:
+            request = urllib.request.Request(
+                f"{self.base_url}/chat/completions",
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {self.api_key}",
+                },
+                method="POST",
+            )
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 body = json.loads(response.read().decode("utf-8"))
             content = body["choices"][0]["message"]["content"]
             return normalize_llm_segments(_extract_json(content).get("segments", []), chapter_id)
-        except (urllib.error.URLError, TimeoutError, KeyError, IndexError, json.JSONDecodeError, ValueError) as exc:
-            raise RuntimeError(f"LLM 画本失败：{exc}") from exc
+        except (OSError, HTTPException, KeyError, IndexError, ValueError, TypeError, AttributeError):
+            # Diagnostics from URLs and providers can contain submitted text or credentials.
+            raise RuntimeError("API 画本失败。请检查服务配置和连接，或关闭 API 画本后使用本地分段。") from None
 
 
 def _extract_json(content: str) -> dict[str, Any]:

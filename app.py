@@ -4,11 +4,22 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+def _annotation_service_label(base_url: str) -> str:
+    """Show only a host, never user info, path, query parameters, or a key."""
+    try:
+        host = urlsplit(base_url).hostname
+    except ValueError:
+        host = None
+    return host if host and re.fullmatch(r"[A-Za-z0-9.:-]+", host) else "配置的服务"
+
 
 def _read_uploaded_text(uploaded_file) -> str:
     raw = uploaded_file.getvalue()
@@ -33,6 +44,7 @@ def _result_json(result: dict) -> dict:
 def main() -> None:
     import streamlit as st
 
+    from audiobook.providers.llm import provider_from_env
     from audiobook.report import json_bytes, markdown_report, project_zip, timeline_csv
     from audiobook.storage.session import JobStorage
     from audiobook.workflow import run_review
@@ -40,6 +52,7 @@ def main() -> None:
     st.set_page_config(page_title="有声书生产工作流", page_icon="🎧", layout="wide")
     st.title("有声书生产工作流 MVP")
     st.caption("当前主链路：画本 → 审听 → 对轨结果与审听报告")
+    annotation = provider_from_env()
 
     if "job_storage" not in st.session_state:
         st.session_state.job_storage = JobStorage()
@@ -59,8 +72,8 @@ def main() -> None:
         st.divider()
         st.caption(f"ASR 模型：{os.getenv('ASR_MODEL', 'small')}")
         st.caption(f"设备：{os.getenv('ASR_DEVICE', 'cpu')}")
-        if not os.getenv("LLM_API_KEY"):
-            st.info("未配置 LLM_API_KEY，将使用降级画本模式。")
+        if not annotation.enabled:
+            st.info("未启用 API 画本，将在本地分段。")
 
     source = st.file_uploader("上传原文（TXT/Markdown）", type=["txt", "md"])
     audio_files = st.file_uploader(
@@ -69,7 +82,17 @@ def main() -> None:
         accept_multiple_files=True,
     )
 
+    if annotation.enabled:
+        host = _annotation_service_label(annotation.base_url)
+        st.warning(
+            f"已启用 API 画本（{host}）。点击「运行画本与审听」会先把上传的完整原文、章节 ID、"
+            "已知角色和场景说明发给该服务进行标注，但不会在这次请求中发送录音。"
+            "未经授权请勿发送原文；如需本地分段，请先关闭 API 画本。"
+        )
+
     if st.button("运行画本与审听", type="primary", disabled=not source or not audio_files):
+        # A failed new run must not leave an older result looking current.
+        st.session_state.pop("result", None)
         from audiobook.providers.asr import FasterWhisperProvider
 
         try:
@@ -88,6 +111,7 @@ def main() -> None:
                     chapter_id=chapter_id,
                     roles=roles,
                     scene_notes=scene_notes,
+                    llm=annotation,
                     asr=FasterWhisperProvider(
                         model_size=os.getenv("ASR_MODEL", "small"),
                         device=os.getenv("ASR_DEVICE", "cpu"),

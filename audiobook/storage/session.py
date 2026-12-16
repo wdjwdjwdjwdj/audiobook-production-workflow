@@ -13,9 +13,18 @@ class JobStorage:
         self.root = Path(self._temporary_directory.name)
 
     def save_bytes(self, name: str, content: bytes) -> Path:
-        safe_name = Path(name).name or "upload.bin"
-        destination = self.root / safe_name
-        destination.write_bytes(content)
+        # Keep the stem for the alignment stage, but never let one upload
+        # overwrite an already-ingested file with the same visible name.
+        safe_name = Path(name.replace("\\", "/")).name
+        if safe_name in ("", ".", ".."):
+            safe_name = "upload.bin"
+        folder = Path(tempfile.mkdtemp(prefix="upload-", dir=self.root))
+        destination = folder / safe_name
+        try:
+            destination.write_bytes(content)
+        except OSError:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
         return destination
 
     def clear(self) -> None:

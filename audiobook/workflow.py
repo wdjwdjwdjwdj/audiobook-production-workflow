@@ -7,6 +7,7 @@ from pathlib import Path
 from audiobook.domain.models import Transcript
 from audiobook.pipeline.alignment import align_long_transcript, align_short_files
 from audiobook.pipeline.review import build_review_issues, quality_events_for_files
+from audiobook.pipeline.script import anchor_source_text
 from audiobook.providers.asr import ASRProvider, FasterWhisperProvider
 from audiobook.providers.llm import LLMProvider, provider_from_env
 
@@ -29,6 +30,7 @@ def run_review(
     script = (llm or provider_from_env()).annotate_script(source_text, chapter_id, roles, scene_notes)
     if not script:
         raise ValueError("没有从原文生成可审听的片段。")
+    script = anchor_source_text(source_text, script)
 
     selected_mode = mode
     if selected_mode == "auto":
