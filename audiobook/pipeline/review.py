@@ -25,24 +25,24 @@ def build_review_issues(
     quality_events: list[dict[str, Any]] | None = None,
 ) -> list[ReviewIssue]:
     script_by_id = {segment.segment_id: segment for segment in script_segments}
-    transcript_by_id: dict[str, str] = {}
-    for alignment in alignments:
-        if alignment.audio_file:
-            transcript_by_id[alignment.segment_id] = transcript.text if len(alignments) == 1 else ""
-
     issues: list[ReviewIssue] = []
     ids = count(1)
     for alignment in alignments:
         script_segment = script_by_id.get(alignment.segment_id)
         if not script_segment:
             continue
-        if len(alignments) == 1:
-            heard = transcript.text
-        else:
+        # Missing and provisional short-file mappings are segmentation issues,
+        # not evidence that words were missing from the actual narration.
+        attributable = alignment.audio_file is not None and not (
+            alignment.match_type == "manual" and alignment.status != "matched"
+        )
+        heard = ""
+        issue_type, confidence, suggestion = "", 0.0, ""
+        if attributable:
             matching = [
                 item
                 for item in transcript.segments
-                if item.audio_file == alignment.audio_file
+                if (item.audio_file or transcript.audio_file) == alignment.audio_file
                 and (
                     alignment.start is None
                     or alignment.end is None
@@ -51,7 +51,7 @@ def build_review_issues(
                 )
             ]
             heard = "".join(item.text for item in matching).strip()
-        issue_type, confidence, suggestion = classify_difference(script_segment.text, heard)
+            issue_type, confidence, suggestion = classify_difference(script_segment.text, heard)
         if issue_type:
             issues.append(
                 ReviewIssue(
@@ -102,6 +102,7 @@ def build_review_issues(
                 suggestion=str(event.get("message", "请人工检查音频质量。")),
                 audio_start=event.get("audio_start"),
                 audio_end=event.get("audio_end"),
+                audio_file=event.get("audio_file"),
                 timecode_status="available" if event.get("audio_start") is not None else "unavailable",
                 needs_human_relisten=True,
             )

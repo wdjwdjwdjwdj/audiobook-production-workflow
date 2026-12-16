@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import re
+from typing import Iterable
 
 from audiobook.domain.models import ScriptSegment
 
 
 _SPLIT_RE = re.compile(r"(?<=[。！？!?；;])")
+_BOUNDARY_WHITESPACE = re.compile(r"\s*")
 _DIALOGUE_RE = re.compile(r"[“\"「『].*?[”\"」』]", re.S)
 
 
@@ -18,14 +21,16 @@ def fallback_annotate(text: str, chapter_id: str = "chapter-01") -> list[ScriptS
     counter = 1
     paragraphs = [paragraph.strip() for paragraph in re.split(r"\n\s*\n", text or "") if paragraph.strip()]
     for paragraph in paragraphs:
-        raw_chunks = [chunk.strip() for chunk in _SPLIT_RE.split(paragraph) if chunk.strip()]
+        # Keep spacing inside any chunk we merge with a closing quote.
+        raw_chunks = [chunk for chunk in _SPLIT_RE.split(paragraph) if chunk.strip()]
         chunks: list[str] = []
         for chunk in raw_chunks:
-            if chunks and chunk in {"”", "」", "』", '"'}:
+            if chunks and chunk.strip() in {"”", "」", "』", '"'}:
                 chunks[-1] += chunk
             else:
                 chunks.append(chunk)
-        for chunk in chunks:
+        for raw_chunk in chunks:
+            chunk = raw_chunk.strip()
             is_dialogue = bool(_DIALOGUE_RE.search(chunk)) or chunk.startswith(("“", '"', "「", "『"))
             segments.append(
                 ScriptSegment(
@@ -75,3 +80,26 @@ def normalize_llm_segments(raw_segments: list[dict], chapter_id: str = "chapter-
     if len({segment.segment_id for segment in result}) != len(result):
         raise ValueError("LLM returned duplicate segment_id values")
     return result
+
+
+def anchor_source_text(source: str, segments: Iterable[ScriptSegment]) -> list[ScriptSegment]:
+    """Keep annotations, but make their text reconstruct the original manuscript."""
+    cursor = 0
+    anchored = []
+    for number, segment in enumerate(segments, start=1):
+        text = segment.text.strip() if isinstance(segment.text, str) else ""
+        start = _BOUNDARY_WHITESPACE.match(source, cursor).end()
+        # Do not use ASR normalization here: it intentionally ignores some
+        # punctuation and glyph differences that the manuscript must retain.
+        if not text or not source.startswith(text, start):
+            raise ValueError(f"画本第 {number} 段与原文不一致，已停止审听。请核对画本原文。")
+        end = start + len(text)
+        # Restore any actual separator before this slice. Never accept an
+        # annotator's version of that whitespace as the source of record.
+        anchored.append(replace(segment, text=source[cursor:end]))
+        cursor = end
+    if _BOUNDARY_WHITESPACE.match(source, cursor).end() != len(source):
+        raise ValueError("画本未覆盖全部原文，已停止审听。请核对画本原文。")
+    if anchored and cursor < len(source):
+        anchored[-1] = replace(anchored[-1], text=anchored[-1].text + source[cursor:])
+    return anchored

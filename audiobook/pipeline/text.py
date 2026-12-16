@@ -9,12 +9,34 @@ from difflib import SequenceMatcher
 
 _PUNCTUATION = re.compile(r"[\s\u200b\u3000，。！？、：；“”‘’（）【】《》〈〉「」『』—…,.!?;:'\"()\[\]{}<>_~`@#$%^&*+=|\\/\-]+")
 
+# Preserve numeric spelling rather than interpreting a locale or computing a
+# value. In particular, commas between digits are not treated as grouping.
+_REVIEW_NUMBER_MARK = re.compile(
+    r"(?<![a-z.])\.(?=\d)"                     # decimal point, including .5
+    r"|(?<=\d)[ \t]*,(?=[ \t]*\d)"        # ambiguous decimal/grouping comma
+    r"|[+\-−](?=[ \t]*(?:\d|\.\d))"     # numeric signs
+    r"|(?<=\d)[ \t]*%|%(?=[ \t]*\d)"       # percentage marker
+)
+
 
 def normalize_text(text: str) -> str:
     """Normalize text for comparison while preserving Chinese characters."""
 
     normalized = unicodedata.normalize("NFKC", text or "").lower()
     return _PUNCTUATION.sub("", normalized)
+
+
+def _normalize_review_text(text: str) -> str:
+    """Retain numeric marks that ordinary alignment intentionally tolerates."""
+    folded = unicodedata.normalize("NFKC", text or "").lower()
+    parts = []
+    start = 0
+    for mark in _REVIEW_NUMBER_MARK.finditer(folded):
+        parts.append(_PUNCTUATION.sub("", folded[start:mark.start()]))
+        parts.append(mark.group().strip().replace("−", "-"))
+        start = mark.end()
+    parts.append(_PUNCTUATION.sub("", folded[start:]))
+    return "".join(parts)
 
 
 def similarity(expected: str, heard: str) -> float:
@@ -30,8 +52,8 @@ def similarity(expected: str, heard: str) -> float:
 def classify_difference(expected: str, heard: str) -> tuple[str | None, float, str]:
     """Return issue type, issue confidence and a short reviewer suggestion."""
 
-    left = normalize_text(expected)
-    right = normalize_text(heard)
+    left = _normalize_review_text(expected)
+    right = _normalize_review_text(heard)
     if left == right:
         return None, 1.0, ""
     if left and not right:

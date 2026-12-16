@@ -15,6 +15,10 @@ def json_bytes(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8")
 
 
+def _markdown_cell(text: str) -> str:
+    return " ".join(text.splitlines()).replace("|", "\\|")
+
+
 def markdown_report(issues: list[ReviewIssue], project_title: str = "有声书审听报告") -> str:
     lines = [f"# {project_title}", "", f"问题数量：{len(issues)}", ""]
     if not issues:
@@ -31,9 +35,9 @@ def markdown_report(issues: list[ReviewIssue], project_title: str = "有声书�
             issue.issue_type,
             issue.severity,
             timecode,
-            issue.expected_text.replace("|", "\\|"),
-            issue.heard_text.replace("|", "\\|"),
-            issue.suggestion.replace("|", "\\|"),
+            _markdown_cell(issue.expected_text),
+            _markdown_cell(issue.heard_text),
+            _markdown_cell(issue.suggestion),
         ]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
